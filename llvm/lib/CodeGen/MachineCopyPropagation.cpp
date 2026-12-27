@@ -986,26 +986,30 @@ void MachineCopyPropagation::forwardCopyPropagateBlock(MachineBasicBlock &MBB) {
 
     SmallVector<Register, 4> Defs;
     const MachineOperand *RegMask = nullptr;
-    for (const MachineOperand &MO : MI.operands()) {
-      if (MO.isRegMask())
-        RegMask = &MO;
-      if (!MO.isReg())
-        continue;
-      Register Reg = MO.getReg();
-      if (!Reg)
-        continue;
-
-      assert(Reg.isPhysical() &&
-             "MachineCopyPropagation should be run after register allocation!");
-
-      if (MO.isDef() && !MO.isEarlyClobber()) {
-        // Skip invalidating constant registers.
-        if (!MRI->isConstantPhysReg(Reg)) {
-          Defs.push_back(Reg.asMCReg());
+    // The operands only matter if there are copies they may read or clobber.
+    if (Tracker.hasAnyCopies() || !MaybeDeadCopies.empty()) {
+      for (const MachineOperand &MO : MI.operands()) {
+        if (MO.isRegMask())
+          RegMask = &MO;
+        if (!MO.isReg())
           continue;
+        Register Reg = MO.getReg();
+        if (!Reg)
+          continue;
+
+        assert(
+            Reg.isPhysical() &&
+            "MachineCopyPropagation should be run after register allocation!");
+
+        if (MO.isDef() && !MO.isEarlyClobber()) {
+          // Skip invalidating constant registers.
+          if (!MRI->isConstantPhysReg(Reg)) {
+            Defs.push_back(Reg.asMCReg());
+            continue;
+          }
+        } else if (MO.readsReg()) {
+          readRegister(Reg.asMCReg(), MI, MO.isDebug() ? DebugUse : RegularUse);
         }
-      } else if (MO.readsReg()) {
-        readRegister(Reg.asMCReg(), MI, MO.isDebug() ? DebugUse : RegularUse);
       }
     }
 
@@ -1202,6 +1206,10 @@ void MachineCopyPropagation::backwardCopyPropagateBlock(
         }
       }
     }
+
+    // The operands only matter if there are copies they may read or clobber.
+    if (!Tracker.hasAnyCopies())
+      continue;
 
     // Invalidate any earlyclobber regs first.
     for (const MachineOperand &MO : MI.operands())
